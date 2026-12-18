@@ -35,6 +35,7 @@ import json
 import os
 import random
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -207,22 +208,36 @@ def describe(found: dict) -> list[str]:
 
 
 def notify(title: str, message: str) -> None:
-    """Desktop notification on macOS; always also rings the terminal bell."""
+    """Desktop notification (macOS, Linux); always also rings the terminal bell."""
     print("\a", end="", flush=True)
-    if sys.platform != "darwin":
+    sound = None
+    if sys.platform == "darwin":
+        cmd = ["osascript"]
+        for line in (
+            "on run argv",
+            'display notification (item 1 of argv) with title (item 2 of argv) sound name "Glass"',
+            "end run",
+        ):
+            cmd += ["-e", line]
+        cmd += [message, title]
+    elif shutil.which("notify-send"):
+        # "critical" keeps the notification on screen until it is dismissed.
+        # The body is escaped because notification daemons interpret markup.
+        cmd = ["notify-send", "--app-name=Termin-Watch", "--urgency=critical",
+               "--icon=appointment-new", "--", title, html.escape(message, quote=False)]
+        if shutil.which("canberra-gtk-play"):
+            sound = ["canberra-gtk-play", "--id=message-new-instant"]
+    else:
+        log("No desktop notification: 'notify-send' not found (sudo apt install libnotify-bin)")
         return
-    script = [
-        "on run argv",
-        'display notification (item 1 of argv) with title (item 2 of argv) sound name "Glass"',
-        "end run",
-    ]
-    cmd = ["osascript"]
-    for line in script:
-        cmd += ["-e", line]
     try:
-        subprocess.run(cmd + [message, title], check=True, timeout=15, capture_output=True)
+        subprocess.run(cmd, check=True, timeout=15, capture_output=True)
+        if sound:
+            subprocess.run(sound, timeout=15, capture_output=True)
     except (OSError, subprocess.SubprocessError) as e:
-        log(f"Could not show a desktop notification: {e}")
+        # Typical on Linux without a graphical session (cron, ssh, systemd service).
+        detail = (getattr(e, "stderr", b"") or b"").decode("utf-8", "replace").strip()
+        log(f"Could not show a desktop notification: {detail or e}")
 
 
 def push_ntfy(server: str, topic: str, title: str, message: str, click_url: str) -> None:
